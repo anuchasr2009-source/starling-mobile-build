@@ -1,0 +1,64 @@
+
+name: Build Starling Preview APK (ARM64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Reassemble source archive
+        run: |
+          cat src8m.part00 src8m.part01 src8m.part02 src8m.part03 src8m.part04 src8m.part05 src8m.part06 src8m.part07 src8m.part08 > source.zip
+          unzip -q source.zip -d source
+          test -f source/starling-starling/packaging/android/build_apk.py
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install Rust Android toolchain
+        working-directory: source/starling-starling
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Prepare game and mod API libraries
+        working-directory: source/starling-starling
+        run: python3 tools/android_native_sdk.py prepare
+
+      - name: Build Starling Preview APK for ARM64
+        working-directory: source/starling-starling
+        env:
+          RUSTFLAGS: -C prefer-dynamic
+          HORIZON_ANDROID_KEY_ALIAS: horizon-debug
+        run: |
+          python packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
+          ls -lh target/android/starling-*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Starling-Preview-ARM64-APK
+          path: source/starling-starling/target/android/starling-*.apk
+          if-no-files-found: error
+          retention-days: 7
+          
